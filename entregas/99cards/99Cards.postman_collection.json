@@ -1,0 +1,459 @@
+{
+  "info": {
+    "name": "99Cards (CardOne) v2",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "99Cards / CardOne API v2 con cifrado AES-GCM (desde el 2026-11-04).\n\n1. Variables de la colección: pon app_id y app_key en **Current value** (no en Initial value, para que no se compartan).\n2. Corre **1. Token** primero.\n3. En cada petición, el JSON va en Body → fila `json` (desactivada a propósito); el script de la colección lo cifra y lo manda en `msg`.\n4. La respuesta se descifra sola: mírala en la pestaña **Visualize** o en la consola.\n\nRutas con '/' al final y cuerpo como formulario, igual que el backend (comprobado el 2026-11-08). Si 99Cards te dio una clave de cifrado distinta de la appKey, ponla en aes_key."
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "(function () {  // en su propio bloque: el script previo y el de prueba comparten contexto",
+          "// AES-GCM (IV 12 bytes, tag 16) con CryptoJS — 99Cards: Base64(IV || cifrado || tag)",
+          "function waFromBytes(b){const w=[];for(let i=0;i<b.length;i++)w[i>>>2]|=b[i]<<(24-(i%4)*8);return CryptoJS.lib.WordArray.create(w,b.length);}",
+          "function bytesFromWa(wa){const o=new Uint8Array(wa.sigBytes);for(let i=0;i<wa.sigBytes;i++)o[i]=(wa.words[i>>>2]>>>(24-(i%4)*8))&255;return o;}",
+          "function aesBlock(keyWa,block){return bytesFromWa(CryptoJS.AES.encrypt(waFromBytes(block),keyWa,{mode:CryptoJS.mode.ECB,padding:CryptoJS.pad.NoPadding}).ciphertext);}",
+          "function toBig(b){let x=0n;for(const v of b)x=(x<<8n)|BigInt(v);return x;}",
+          "function fromBig(x){const o=new Uint8Array(16);for(let i=15;i>=0;i--){o[i]=Number(x&255n);x>>=8n;}return o;}",
+          "function gmul(X,Y){let Z=0n,V=Y;const R=0xE1n<<120n;for(let i=127;i>=0;i--){if((X>>BigInt(i))&1n)Z^=V;V=(V&1n)?((V>>1n)^R):(V>>1n);}return Z;}",
+          "function ghash(H,data){let Y=0n;for(let i=0;i<data.length;i+=16){const blk=new Uint8Array(16);blk.set(data.slice(i,i+16));Y=gmul(Y^toBig(blk),H);}",
+          "  const len=new Uint8Array(16);let bits=BigInt(data.length)*8n;for(let i=15;i>=8;i--){len[i]=Number(bits&255n);bits>>=8n;}return gmul(Y^toBig(len),H);}",
+          "function ctr(keyWa,iv,data){const out=new Uint8Array(data.length);const cb=new Uint8Array(16);cb.set(iv);let c=2;",
+          "  for(let i=0;i<data.length;i+=16){cb[12]=(c>>>24)&255;cb[13]=(c>>>16)&255;cb[14]=(c>>>8)&255;cb[15]=c&255;const ks=aesBlock(keyWa,cb);",
+          "    for(let j=0;j<16&&i+j<data.length;j++)out[i+j]=data[i+j]^ks[j];c++;}return out;}",
+          "function tagOf(keyWa,iv,ct){const H=toBig(aesBlock(keyWa,new Uint8Array(16)));const j0=new Uint8Array(16);j0.set(iv);j0[15]=1;",
+          "  return fromBig(toBig(aesBlock(keyWa,j0))^ghash(H,ct));}",
+          "function keyFromB64(k){k=String(k||\"\").trim();if(!k)throw new Error(\"Falta app_key (o aes_key) en las variables de la colección\");return CryptoJS.enc.Base64.parse(k+\"===\".slice((k.length+3)%4));}",
+          "function gcmEncrypt(keyB64,text,ivBytes){const key=keyFromB64(keyB64);const iv=ivBytes||bytesFromWa(CryptoJS.lib.WordArray.random(12));",
+          "  const pt=bytesFromWa(CryptoJS.enc.Utf8.parse(text));const ct=ctr(key,iv,pt);const tag=tagOf(key,iv,ct);",
+          "  const all=new Uint8Array(12+ct.length+16);all.set(iv);all.set(ct,12);all.set(tag,12+ct.length);return CryptoJS.enc.Base64.stringify(waFromBytes(all));}",
+          "function gcmDecrypt(keyB64,b64){const key=keyFromB64(keyB64);const all=bytesFromWa(CryptoJS.enc.Base64.parse(b64.trim().replace(/^\"|\"$/g,'')));",
+          "  const iv=all.slice(0,12),ct=all.slice(12,all.length-16),tag=all.slice(all.length-16);const exp=tagOf(key,iv,ct);",
+          "  if(exp.some((v,i)=>v!==tag[i]))throw new Error('99Cards: no se pudo descifrar (tag no coincide: ¿app_key equivocada?)');",
+          "  return CryptoJS.enc.Utf8.stringify(waFromBytes(ctr(key,iv,ct)));}",
+          "",
+          "// ── Cifra el cuerpo de cada petición ──────────────────────────────────────",
+          "// Escribe el JSON en Body → x-www-form-urlencoded, fila \"json\" (está desactivada",
+          "// a propósito: no se envía). Este script lo cifra con AES-GCM y lo manda en \"msg\".",
+          "const key = pm.variables.get('aes_key') || pm.variables.get('app_key');",
+          "const path = pm.request.url.getPath();",
+          "const isToken = path.indexOf('/token') !== -1;",
+          "const body = pm.request.body;",
+          "const field = body.urlencoded.find(p => p.key === 'json');",
+          "let plain;",
+          "if (isToken) {",
+          "  plain = JSON.stringify({ appId: pm.variables.get('app_id'), appKey: pm.variables.get('app_key') });",
+          "} else {",
+          "  plain = pm.variables.replaceIn(field ? field.value : '{}');",
+          "  if (!pm.variables.get('token')) console.warn('99Cards: no hay token — corre primero \"1. Token\"');",
+          "}",
+          "try { JSON.parse(plain); } catch (e) { throw new Error('99Cards: el JSON de la fila \"json\" no es válido: ' + e.message); }",
+          "body.urlencoded.upsert({ key: 'msg', value: gcmEncrypt(key, plain) });",
+          "if (field) field.disabled = true;",
+          "console.log('99Cards →', path, isToken ? '{\"appId\":\"…\",\"appKey\":\"…\"}' : plain);",
+          "",
+          "})();"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "(function () {  // en su propio bloque: el script previo y el de prueba comparten contexto",
+          "// AES-GCM (IV 12 bytes, tag 16) con CryptoJS — 99Cards: Base64(IV || cifrado || tag)",
+          "function waFromBytes(b){const w=[];for(let i=0;i<b.length;i++)w[i>>>2]|=b[i]<<(24-(i%4)*8);return CryptoJS.lib.WordArray.create(w,b.length);}",
+          "function bytesFromWa(wa){const o=new Uint8Array(wa.sigBytes);for(let i=0;i<wa.sigBytes;i++)o[i]=(wa.words[i>>>2]>>>(24-(i%4)*8))&255;return o;}",
+          "function aesBlock(keyWa,block){return bytesFromWa(CryptoJS.AES.encrypt(waFromBytes(block),keyWa,{mode:CryptoJS.mode.ECB,padding:CryptoJS.pad.NoPadding}).ciphertext);}",
+          "function toBig(b){let x=0n;for(const v of b)x=(x<<8n)|BigInt(v);return x;}",
+          "function fromBig(x){const o=new Uint8Array(16);for(let i=15;i>=0;i--){o[i]=Number(x&255n);x>>=8n;}return o;}",
+          "function gmul(X,Y){let Z=0n,V=Y;const R=0xE1n<<120n;for(let i=127;i>=0;i--){if((X>>BigInt(i))&1n)Z^=V;V=(V&1n)?((V>>1n)^R):(V>>1n);}return Z;}",
+          "function ghash(H,data){let Y=0n;for(let i=0;i<data.length;i+=16){const blk=new Uint8Array(16);blk.set(data.slice(i,i+16));Y=gmul(Y^toBig(blk),H);}",
+          "  const len=new Uint8Array(16);let bits=BigInt(data.length)*8n;for(let i=15;i>=8;i--){len[i]=Number(bits&255n);bits>>=8n;}return gmul(Y^toBig(len),H);}",
+          "function ctr(keyWa,iv,data){const out=new Uint8Array(data.length);const cb=new Uint8Array(16);cb.set(iv);let c=2;",
+          "  for(let i=0;i<data.length;i+=16){cb[12]=(c>>>24)&255;cb[13]=(c>>>16)&255;cb[14]=(c>>>8)&255;cb[15]=c&255;const ks=aesBlock(keyWa,cb);",
+          "    for(let j=0;j<16&&i+j<data.length;j++)out[i+j]=data[i+j]^ks[j];c++;}return out;}",
+          "function tagOf(keyWa,iv,ct){const H=toBig(aesBlock(keyWa,new Uint8Array(16)));const j0=new Uint8Array(16);j0.set(iv);j0[15]=1;",
+          "  return fromBig(toBig(aesBlock(keyWa,j0))^ghash(H,ct));}",
+          "function keyFromB64(k){k=String(k||\"\").trim();if(!k)throw new Error(\"Falta app_key (o aes_key) en las variables de la colección\");return CryptoJS.enc.Base64.parse(k+\"===\".slice((k.length+3)%4));}",
+          "function gcmEncrypt(keyB64,text,ivBytes){const key=keyFromB64(keyB64);const iv=ivBytes||bytesFromWa(CryptoJS.lib.WordArray.random(12));",
+          "  const pt=bytesFromWa(CryptoJS.enc.Utf8.parse(text));const ct=ctr(key,iv,pt);const tag=tagOf(key,iv,ct);",
+          "  const all=new Uint8Array(12+ct.length+16);all.set(iv);all.set(ct,12);all.set(tag,12+ct.length);return CryptoJS.enc.Base64.stringify(waFromBytes(all));}",
+          "function gcmDecrypt(keyB64,b64){const key=keyFromB64(keyB64);const all=bytesFromWa(CryptoJS.enc.Base64.parse(b64.trim().replace(/^\"|\"$/g,'')));",
+          "  const iv=all.slice(0,12),ct=all.slice(12,all.length-16),tag=all.slice(all.length-16);const exp=tagOf(key,iv,ct);",
+          "  if(exp.some((v,i)=>v!==tag[i]))throw new Error('99Cards: no se pudo descifrar (tag no coincide: ¿app_key equivocada?)');",
+          "  return CryptoJS.enc.Utf8.stringify(waFromBytes(ctr(key,iv,ct)));}",
+          "",
+          "// ── Descifra la respuesta y la muestra en la pestaña \"Visualize\" ─────────",
+          "const key = pm.variables.get('aes_key') || pm.variables.get('app_key');",
+          "const path = pm.request.url.getPath();",
+          "const raw = pm.response.text().trim();",
+          "let data = null, cipher = raw;",
+          "try {",
+          "  const j = JSON.parse(raw);",
+          "  if (j && typeof j === 'object' && !(typeof j.msg === 'string' && j.msg.length >= 40)) data = j;  // error en JSON plano",
+          "  else if (j && typeof j.msg === 'string') cipher = j.msg;",
+          "  else if (typeof j === 'string') cipher = j;",
+          "} catch (e) {}",
+          "if (!data) data = JSON.parse(gcmDecrypt(key, cipher));",
+          "const status = String(data.statusCode !== undefined ? data.statusCode : data.code);",
+          "pm.test('statusCode 200 (' + status + ')', () => pm.expect(status).to.eql('200'));",
+          "console.log('99Cards ←', path, data);",
+          "",
+          "if (path.indexOf('/token') !== -1 && status === '200' && typeof data.data === 'string') {",
+          "  pm.collectionVariables.set('token', data.data);",
+          "  console.log('Token guardado en la variable \"token\"');",
+          "}",
+          "if (path.indexOf('/order/') !== -1 && status === '200') {",
+          "  const first = Array.isArray(data.data) ? data.data[0] : data.data;",
+          "  const code = first && (first.orderCode || first.code || first.orderId);",
+          "  if (code) { pm.collectionVariables.set('order_code', code); console.log('order_code =', code); }",
+          "}",
+          "// Pines de /get_order_info/: largo de cada uno, para ver si llegó algo raro.",
+          "const pins = [];",
+          "if (path.indexOf('/get_order_info') !== -1) {",
+          "  const items = Array.isArray(data.data) ? data.data : (data.data ? [data.data] : []);",
+          "  items.forEach(it => (it.pins || it.cards || []).forEach((p, i) => {",
+          "    Object.keys(p).forEach(k => {",
+          "      const v = p[k] == null ? '' : String(p[k]);",
+          "      pins.push({ n: i + 1, campo: k, largo: v.length, muestra: v.length > 80 ? v.slice(0, 80) + '…' : v, raro: v.length > 100 });",
+          "    });",
+          "  }));",
+          "  pm.test('ningún campo de los pines mide más de 100 caracteres', () => pm.expect(pins.filter(p => p.raro).length).to.eql(0));",
+          "}",
+          "const tpl = `",
+          "<style>body{font-family:system-ui;font-size:13px}table{border-collapse:collapse;margin-bottom:12px}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}.raro{background:#fde2e2}pre{white-space:pre-wrap;word-break:break-all}</style>",
+          "<h3>statusCode {{status}}</h3>",
+          "{{#if pins.length}}<table><tr><th>#</th><th>campo</th><th>largo</th><th>muestra</th></tr>",
+          "{{#each pins}}<tr class=\"{{#if raro}}raro{{/if}}\"><td>{{n}}</td><td>{{campo}}</td><td>{{largo}}</td><td>{{muestra}}</td></tr>{{/each}}</table>{{/if}}",
+          "<pre>{{json}}</pre>`;",
+          "pm.visualizer.set(tpl, { status, pins, json: JSON.stringify(data, null, 2) });",
+          "",
+          "})();"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://api.99cardsint.com/v1",
+      "description": "Producción. Sandbox: http://api-sandbox.99cardsint.com/v1"
+    },
+    {
+      "key": "app_id",
+      "value": "",
+      "description": "CARDONE_APP_ID (ponlo en Current value)"
+    },
+    {
+      "key": "app_key",
+      "value": "",
+      "description": "CARDONE_APP_KEY, en Base64 (ponlo en Current value)"
+    },
+    {
+      "key": "aes_key",
+      "value": "",
+      "description": "Solo si 99Cards te dio una clave de cifrado distinta de la appKey"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "description": "Lo llena 1. Token"
+    },
+    {
+      "key": "email",
+      "value": "hola@schedaup.com"
+    },
+    {
+      "key": "product_code",
+      "value": "PSN_USA_10"
+    },
+    {
+      "key": "quantity",
+      "value": "1"
+    },
+    {
+      "key": "order_code",
+      "value": "SCHEDAUPE261129223755670",
+      "description": "La orden de PSN 10 USD USA que falló al guardar en el inventario"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Token",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "appId",
+              "value": "{{app_id}}",
+              "type": "text"
+            },
+            {
+              "key": "msg",
+              "value": "(lo llena el script)",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/token/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "token",
+            ""
+          ]
+        },
+        "description": "Pide el token (dura ~2 h) y lo guarda en la variable `token`. Cifra {appId, appKey} con la app_key."
+      }
+    },
+    {
+      "name": "2. Perfil y saldo",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "json",
+              "value": "{}",
+              "type": "text",
+              "disabled": true,
+              "description": "JSON en claro. Edítalo aquí: el script lo cifra y lo manda en msg (esta fila no se envía)."
+            },
+            {
+              "key": "msg",
+              "value": "(lo llena el script)",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/get_profile/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "get_profile",
+            ""
+          ]
+        },
+        "description": "Saldo USD/EUR de la cuenta. La documentación dice 'sin cuerpo', pero el servidor exige msg: se manda {} cifrado."
+      }
+    },
+    {
+      "name": "3. Categorías",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "json",
+              "value": "{}",
+              "type": "text",
+              "disabled": true,
+              "description": "JSON en claro. Edítalo aquí: el script lo cifra y lo manda en msg (esta fila no se envía)."
+            },
+            {
+              "key": "msg",
+              "value": "(lo llena el script)",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/get_category/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "get_category",
+            ""
+          ]
+        },
+        "description": "Categorías del catálogo."
+      }
+    },
+    {
+      "name": "4. Catálogo",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "json",
+              "value": "{\"category\": null, \"query\": \"PSN\", \"pn\": 1, \"pageSize\": 100}",
+              "type": "text",
+              "disabled": true,
+              "description": "JSON en claro. Edítalo aquí: el script lo cifra y lo manda en msg (esta fila no se envía)."
+            },
+            {
+              "key": "msg",
+              "value": "(lo llena el script)",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/get_catalogs/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "get_catalogs",
+            ""
+          ]
+        },
+        "description": "Busca productos. Cambia query (ej. PSN, STEAM) o pon null para todo."
+      }
+    },
+    {
+      "name": "5. Stock de un producto",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "json",
+              "value": "{\"productCode\": \"{{product_code}}\"}",
+              "type": "text",
+              "disabled": true,
+              "description": "JSON en claro. Edítalo aquí: el script lo cifra y lo manda en msg (esta fila no se envía)."
+            },
+            {
+              "key": "msg",
+              "value": "(lo llena el script)",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/get_stock/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "get_stock",
+            ""
+          ]
+        },
+        "description": "Stock y precio del productCode de la variable product_code."
+      }
+    },
+    {
+      "name": "6. Crear orden (COMPRA REAL: cobra)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "json",
+              "value": "{\"email\": \"{{email}}\", \"requestId\": \"{{$guid}}\", \"list\": [{\"productCode\": \"{{product_code}}\", \"quantity\": {{quantity}}}]}",
+              "type": "text",
+              "disabled": true,
+              "description": "JSON en claro. Edítalo aquí: el script lo cifra y lo manda en msg (esta fila no se envía)."
+            },
+            {
+              "key": "msg",
+              "value": "(lo llena el script)",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/order/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "order",
+            ""
+          ]
+        },
+        "description": "⚠️ COMPRA DE VERDAD: descuenta saldo. Guarda el orderCode en la variable order_code. 412 = saldo insuficiente, 421 = sin stock."
+      }
+    },
+    {
+      "name": "7. Info de una orden",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "json",
+              "value": "{\"code\": \"{{order_code}}\"}",
+              "type": "text",
+              "disabled": true,
+              "description": "JSON en claro. Edítalo aquí: el script lo cifra y lo manda en msg (esta fila no se envía)."
+            },
+            {
+              "key": "msg",
+              "value": "(lo llena el script)",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/get_order_info/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "get_order_info",
+            ""
+          ]
+        },
+        "description": "Los códigos de una orden. En Visualize sale una tabla con el largo de cada campo de los pines: lo que mida más de 100 caracteres se marca en rojo (un PIN normal mide ~15)."
+      }
+    }
+  ]
+}
