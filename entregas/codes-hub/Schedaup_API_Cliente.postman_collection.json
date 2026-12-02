@@ -1,0 +1,893 @@
+{
+  "info": {
+    "name": "Schedaup API — Cliente (/v1)",
+    "description": "Endpoints del cliente de la API de distribución.\n\n1. Pon client_id y client_secret en las variables de la colección (los da el panel al crear el cliente).\n2. Tu IP tiene que estar en las IPs autorizadas del cliente.\n3. product_sku: déjalo vacío y el request Catálogo pone el primero con stock, o escribe uno.\n\n⚠️ La carpeta 2 hace una compra REAL de {{quantity}} código(s): descuenta saldo y stock.\n⚠️ En la carpeta 4, Recargar hace una recarga REAL: pon antes topup_user_id (y topup_zone_id o topup_server si el juego lo pide).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "basic",
+    "basic": [
+      {
+        "key": "username",
+        "value": "{{client_id}}",
+        "type": "string"
+      },
+      {
+        "key": "password",
+        "value": "{{client_secret}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://schedaup-api-production.up.railway.app"
+    },
+    {
+      "key": "client_id",
+      "value": ""
+    },
+    {
+      "key": "client_secret",
+      "value": ""
+    },
+    {
+      "key": "product_sku",
+      "value": ""
+    },
+    {
+      "key": "quantity",
+      "value": "1"
+    },
+    {
+      "key": "request_id",
+      "value": ""
+    },
+    {
+      "key": "quantity_plus_one",
+      "value": "2"
+    },
+    {
+      "key": "balance_before",
+      "value": ""
+    },
+    {
+      "key": "balance_after",
+      "value": ""
+    },
+    {
+      "key": "first_codes",
+      "value": ""
+    },
+    {
+      "key": "topup_sku",
+      "value": ""
+    },
+    {
+      "key": "topup_user_id",
+      "value": ""
+    },
+    {
+      "key": "topup_zone_id",
+      "value": ""
+    },
+    {
+      "key": "topup_server",
+      "value": ""
+    },
+    {
+      "key": "validation_id",
+      "value": ""
+    },
+    {
+      "key": "topup_request_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Consultas (no gastan saldo)",
+      "item": [
+        {
+          "name": "Ping",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/ping",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "ping"
+              ]
+            },
+            "description": "Comprueba credenciales e IP. Si responde 200, ya puedes usar el resto."
+          }
+        },
+        {
+          "name": "Catálogo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const products = pm.response.json().products || [];",
+                  "pm.test('Hay productos con stock', () => pm.expect(products.length).to.be.above(0));",
+                  "if (!pm.collectionVariables.get('product_sku') && products.length) {",
+                  "  pm.collectionVariables.set('product_sku', products[0].sku);",
+                  "  console.log('product_sku =', products[0].sku, '-', products[0].name, products[0].price, products[0].currency);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/catalog?in_stock=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "catalog"
+              ],
+              "query": [
+                {
+                  "key": "in_stock",
+                  "value": "true"
+                },
+                {
+                  "key": "name",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "sku",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
+                  "key": "page_size",
+                  "value": "50",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Productos habilitados para este cliente, con su precio y stock. Si la variable product_sku está vacía, guarda el SKU del primer producto con stock."
+          }
+        },
+        {
+          "name": "Saldo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('balance_before', pm.response.json().balance);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/balance",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "balance"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Órdenes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/orders?",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "orders"
+              ],
+              "query": [
+                {
+                  "key": "start_date",
+                  "value": "2026-01-01",
+                  "disabled": true
+                },
+                {
+                  "key": "end_date",
+                  "value": "2026-12-31",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
+                  "key": "page_size",
+                  "value": "50",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Compra (REAL)",
+      "item": [
+        {
+          "name": "Comprar",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('request_id', 'postman-' + pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "const qty = Number(pm.collectionVariables.get('quantity'));",
+                  "pm.test('Entrega la cantidad pedida', () => pm.expect(o.codes.length).to.eql(qty));",
+                  "pm.test('Descuenta el total del saldo', () => {",
+                  "  const before = Number(pm.collectionVariables.get('balance_before'));",
+                  "  if (!isNaN(before)) pm.expect(o.balance_after).to.be.closeTo(before - o.total, 0.001);",
+                  "});",
+                  "pm.collectionVariables.set('first_codes', JSON.stringify(o.codes));",
+                  "pm.collectionVariables.set('balance_after', o.balance_after);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "⚠️ Compra REAL: descuenta saldo y entrega códigos de tu inventario. Genera un request_id nuevo en cada ejecución.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{request_id}}\",\n  \"product_sku\": \"{{product_sku}}\",\n  \"quantity\": {{quantity}}\n}"
+            }
+          }
+        },
+        {
+          "name": "Repetir la misma compra (no cobra)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "pm.test('Mismos códigos', () => pm.expect(JSON.stringify(o.codes)).to.eql(pm.collectionVariables.get('first_codes')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "Mismo request_id: devuelve la misma orden y los mismos códigos sin volver a cobrar.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{request_id}}\",\n  \"product_sku\": \"{{product_sku}}\",\n  \"quantity\": {{quantity}}\n}"
+            }
+          }
+        },
+        {
+          "name": "Saldo después (no cambió al repetir)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Mismo saldo que tras la compra', () => pm.expect(pm.response.json().balance).to.be.closeTo(Number(pm.collectionVariables.get('balance_after')), 0.001));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/balance",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "balance"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Consultar orden por request_id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Es la misma orden', () => pm.expect(pm.response.json().request_id).to.eql(pm.collectionVariables.get('request_id')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/orders/{{request_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "orders",
+                "{{request_id}}"
+              ]
+            },
+            "description": "Para recuperar los códigos si se perdió la respuesta de la compra."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Errores esperados (no cobran)",
+      "item": [
+        {
+          "name": "request_id usado con otra cantidad → 409",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('quantity_plus_one', Number(pm.collectionVariables.get('quantity')) + 1);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 request_id_conflict', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().error).to.eql('request_id_conflict');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "No cobra: un request_id ya usado no se puede reutilizar con otro producto o cantidad.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{request_id}}\",\n  \"product_sku\": \"{{product_sku}}\",\n  \"quantity\": {{quantity_plus_one}}\n}"
+            }
+          }
+        },
+        {
+          "name": "SKU no habilitado → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 product_not_found', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().error).to.eql('product_not_found');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{request_id}}-sku\",\n  \"product_sku\": \"NO-EXISTE-123\",\n  \"quantity\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "Cantidad inválida → 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 validation_error', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().error).to.eql('validation_error');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{request_id}}-qty\",\n  \"product_sku\": \"{{product_sku}}\",\n  \"quantity\": 0\n}"
+            }
+          }
+        },
+        {
+          "name": "Orden inexistente → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/orders/no-existe-{{$timestamp}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "orders",
+                "no-existe-{{$timestamp}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Credenciales incorrectas → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/ping",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "ping"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{client_id}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "secreto-incorrecto",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Recargas directas",
+      "item": [
+        {
+          "name": "Catálogo de recargas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const items = (pm.response.json().products || []).filter(p => p.available);",
+                  "if (!pm.collectionVariables.get('topup_sku') && items.length) {",
+                  "  pm.collectionVariables.set('topup_sku', items[0].sku);",
+                  "  console.log('topup_sku =', items[0].sku, '-', items[0].name, 'pide', items[0].account_fields.join(', '));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/topups/catalog",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "topups",
+                "catalog"
+              ]
+            },
+            "description": "Recargas directas habilitadas, con precio y qué datos de la cuenta pide cada una (account_fields). Si topup_sku está vacía, guarda la primera disponible."
+          }
+        },
+        {
+          "name": "Servidores (solo juegos con servidor)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const servers = pm.response.json().servers || [];",
+                  "if (!pm.collectionVariables.get('topup_server') && servers.length) {",
+                  "  pm.collectionVariables.set('topup_server', servers[0].id);",
+                  "  console.log('topup_server =', servers[0].id, '-', servers[0].name);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/topups/servers?product_sku={{topup_sku}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "topups",
+                "servers"
+              ],
+              "query": [
+                {
+                  "key": "product_sku",
+                  "value": "{{topup_sku}}"
+                }
+              ]
+            },
+            "description": "Solo para recargas cuyo account_fields incluye server. En la validación se manda el id. Si topup_server está vacía, guarda el primero de la lista."
+          }
+        },
+        {
+          "name": "Validar cuenta (no cobra)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const v = pm.response.json();",
+                  "pm.test('Cuenta válida', () => pm.expect(v.valid).to.eql(true));",
+                  "if (v.validation_id) { pm.collectionVariables.set('validation_id', v.validation_id); console.log('Jugador:', v.user_name); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/topups/validate",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "topups",
+                "validate"
+              ]
+            },
+            "description": "Devuelve el nombre del jugador para confirmarlo antes de pagar. El validation_id dura 5 minutos y sirve para una sola recarga. Deja vacíos los datos que el juego no pide.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_sku\": \"{{topup_sku}}\",\n  \"account\": {\n    \"user_id\": \"{{topup_user_id}}\",\n    \"zone_id\": \"{{topup_zone_id}}\",\n    \"server\": \"{{topup_server}}\"\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "Recargar",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('topup_request_id', 'postman-topup-' + pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const t = pm.response.json();",
+                  "pm.test('Recarga completada o en proceso', () => pm.expect(['completed', 'processing']).to.include(t.status));",
+                  "console.log('Estado:', t.status, '· saldo:', t.balance_after);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/topups",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "topups"
+              ]
+            },
+            "description": "⚠️ Recarga REAL: descuenta saldo y acredita a la cuenta validada. Usa la validación del paso anterior.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{topup_request_id}}\",\n  \"product_sku\": \"{{topup_sku}}\",\n  \"validation_id\": \"{{validation_id}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Consultar recarga",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/topups/{{topup_request_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "topups",
+                "{{topup_request_id}}"
+              ]
+            },
+            "description": "Si la recarga quedó en processing, consulta aquí hasta que pase a completed o failed."
+          }
+        },
+        {
+          "name": "Historial de recargas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/topups?",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "topups"
+              ],
+              "query": [
+                {
+                  "key": "start_date",
+                  "value": "2026-01-01",
+                  "disabled": true
+                },
+                {
+                  "key": "end_date",
+                  "value": "2026-12-31",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
+                  "key": "page_size",
+                  "value": "50",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    }
+  ]
+}
