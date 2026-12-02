@@ -37,7 +37,7 @@ curl -u "TU_CLIENT_ID:TU_CLIENT_SECRET" https://schedaup-api-production.up.railw
 
 ### Credenciales de prueba (sandbox)
 
-Podemos darte credenciales de prueba. Usan la misma URL y las mismas rutas, pero las recargas son simuladas: no llegan a ningún juego. Ver [sección 6](#6-pruebas-sandbox).
+Podemos darte credenciales de prueba. Usan la misma URL y las mismas rutas, pero las recargas son simuladas: no llegan a ningún juego. Ver [sección 7](#7-pruebas-sandbox).
 
 ---
 
@@ -358,7 +358,104 @@ Parámetros: `start_date`, `end_date` (`AAAA-MM-DD`, inclusive), `page` y `page_
 
 ---
 
-## 6. Pruebas (sandbox)
+## 6. Avisos por webhook (recargas)
+
+Si nos das una URL `https://`, te enviamos un `POST` **cada vez que una de tus recargas cambia de estado**: `completed`, `failed`, `under_review` o `refunded`. Así te enteras del resultado aunque tu petición ya haya vencido, sin tener que consultar.
+
+### Lo que recibes
+
+```
+POST https://tu-dominio.com/webhooks/schedaup
+Content-Type: application/json
+X-Schedaup-Event: topup.updated
+X-Schedaup-Event-Id: topup_123_completed
+X-Schedaup-Timestamp: 1767452404
+X-Schedaup-Signature: sha256=5f2b8c...
+```
+
+```json
+{
+  "event": "topup.updated",
+  "event_id": "topup_123_completed",
+  "created_at": "2026-12-03T15:10:05Z",
+  "topup": {
+    "topup_id": "TOP-20261203-000123",
+    "request_id": "b7e2d1c4-0f3a-4e8b-9c2d-1a2b3c4d5e6f",
+    "status": "completed",
+    "product_sku": "MLBB-86",
+    "product_name": "Mobile Legends 86 Diamantes",
+    "account": { "user_id": "123456789", "zone_id": "2001" },
+    "user_name": "ProPlayer99",
+    "price": 1.45,
+    "currency": "USD",
+    "error": null,
+    "created_at": "2026-12-03T15:09:20Z",
+    "completed_at": "2026-12-03T15:10:04Z"
+  }
+}
+```
+
+El objeto `topup` es el mismo que devuelve `GET /v1/topups/{request_id}`. Búscalo por `request_id` y actualiza el estado en tu sistema.
+
+### Qué tienes que hacer
+
+1. **Responde `200`** (cualquier 2xx) lo antes posible. Si no respondes 2xx, reintentamos a los 1 min, 5 min, 30 min, 2 h, 6 h y 12 h.
+2. **Verifica la firma** con la clave (`webhook_secret`) que te damos. Así sabes que el aviso es nuestro: calcula `HMAC-SHA256(webhook_secret, "<X-Schedaup-Timestamp>.<cuerpo tal cual llegó>")` en hexadecimal y compáralo con lo que viene después de `sha256=`.
+3. **No proceses dos veces el mismo aviso:** `X-Schedaup-Event-Id` es único por recarga y estado. Si ya lo procesaste, responde 200 y no hagas nada.
+
+Si te llega `completed` de una recarga que tu sistema había dado por vencida, actualízala a completada: **el jugador sí la recibió**.
+
+### Verificar la firma
+
+**Node.js (Express):**
+
+```js
+const crypto = require("crypto");
+app.post("/webhooks/schedaup", express.raw({ type: "application/json" }), (req, res) => {
+  const body = req.body.toString("utf8");                // el cuerpo tal cual llegó
+  const ts = req.get("X-Schedaup-Timestamp");
+  const expected = "sha256=" + crypto.createHmac("sha256", process.env.SCHEDAUP_WEBHOOK_SECRET)
+    .update(`${ts}.${body}`).digest("hex");
+  const got = req.get("X-Schedaup-Signature") || "";
+  if (got.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected))) {
+    return res.sendStatus(401);
+  }
+  const { topup } = JSON.parse(body);
+  // actualizar en tu sistema la recarga topup.request_id con topup.status
+  res.sendStatus(200);
+});
+```
+
+**PHP:**
+
+```php
+$body = file_get_contents('php://input');
+$ts = $_SERVER['HTTP_X_SCHEDAUP_TIMESTAMP'] ?? '';
+$expected = 'sha256=' . hash_hmac('sha256', $ts . '.' . $body, getenv('SCHEDAUP_WEBHOOK_SECRET'));
+if (!hash_equals($expected, $_SERVER['HTTP_X_SCHEDAUP_SIGNATURE'] ?? '')) { http_response_code(401); exit; }
+$data = json_decode($body, true);
+// actualizar $data['topup']['request_id'] con $data['topup']['status']
+http_response_code(200);
+```
+
+**Python:**
+
+```python
+import hashlib, hmac
+def firma_valida(body: bytes, timestamp: str, signature: str, secret: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature or "")
+```
+
+> Calcula la firma sobre el cuerpo **tal cual llega**, antes de convertirlo a JSON. Si lo vuelves a serializar, la firma ya no coincide.
+
+### Aviso de prueba
+
+Cuando configuremos tu URL podemos enviarte un aviso de prueba con `"event": "webhook.test"` para que confirmes que te llega y que la firma se verifica. Si recibes un evento que no conoces, responde 200 e ignóralo.
+
+---
+
+## 7. Pruebas (sandbox)
 
 Con credenciales de prueba, las recargas no llegan a ningún juego. El resultado depende de **los últimos 4 dígitos del `user_id`**:
 
@@ -382,7 +479,7 @@ En sandbox:
 
 ---
 
-## 7. Errores generales
+## 8. Errores generales
 
 | HTTP | `error` | Qué significa |
 |---|---|---|
